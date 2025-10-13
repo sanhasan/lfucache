@@ -19,16 +19,10 @@ func NewElement[V any](value V) Element[V] {
 }
 
 func (e *element[V]) Prev() Element[V] {
-	if e == nil || e.prev == nil {
-		panic("incorrect Prev")
-	}
 	return e.prev
 }
 
 func (e *element[V]) Next() Element[V] {
-	if e == nil || e.next == nil {
-		panic("incorrect Next")
-	}
 	return e.next
 }
 
@@ -53,7 +47,7 @@ type List[V any] interface {
 	PushFront(tmpElement Element[V])
 	Erase(delElement Element[V])
 	PopFront()
-	ChangeSize(val int)
+	PopBack()
 }
 
 type linkList[V any] struct {
@@ -107,6 +101,6 @@ func (l *linkList[V]) PopFront() {
 	l.Erase(l.Front())
 }
 
-func (l *linkList[V]) ChangeSize(val int) {
-	l.size += val
+func (l *linkList[V]) PopBack() {
+	l.Erase(l.Back())
 }
