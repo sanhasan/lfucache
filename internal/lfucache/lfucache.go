@@ -163,8 +163,8 @@ func (c *cacheImpl[K, V]) removeLastElement() *pointersToLists[K, V] {
 	delete(c.elemByKey, lastElem.key)
 	c.list.Back().Value().list.PopBack()
 	// c.list.Back().Value().list.Erase(c.list.Back().Value().list.Back())
-	//l := c.list.Back().Value().list
-	//l.Erase(l.Back())
+	// l := c.list.Back().Value().list
+	// l.Erase(l.Back())
 	c.size--
 
 	if c.list.Back().Value().list.Len() == 0 {
