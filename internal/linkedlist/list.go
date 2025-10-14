@@ -98,6 +98,8 @@ func (l *linkList[V]) PushFront(curElement Element[V]) {
 	l.Insert(curElement, l.Front())
 }
 
+// Не используется в реализации кеша, но для единообразия добавил,
+// ну и логично иметь такой метод в листе (в отдельности от кеша)
 func (l *linkList[V]) PushBack(curElement Element[V]) {
 	l.Insert(curElement, l.Back().Next())
 }
