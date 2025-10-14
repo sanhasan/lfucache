@@ -28,7 +28,6 @@ type cacheImpl[K comparable, V any] struct {
 	list      linkedlist.List[*counterBlock[K, V]]
 	elemByKey map[K]*pointersToLists[K, V]
 	capacity  int
-	size      int
 }
 
 // Указатели на лист количеств, в котором находится элемент,
@@ -44,10 +43,6 @@ type counterBlock[K comparable, V any] struct {
 	list    linkedlist.List[*cachePair[K, V]]
 }
 
-func (cb *counterBlock[K, V]) Len() int {
-	return cb.list.Len()
-}
-
 type cachePair[K comparable, V any] struct {
 	key   K
 	value V
@@ -57,7 +52,7 @@ func New[K comparable, V any](caps ...int) *cacheImpl[K, V] {
 	capacity := DefaultCapacity
 	if len(caps) > 0 {
 		if caps[0] < 0 {
-			panic("capacity must be positive")
+			panic("capacity must be non-negative")
 		}
 		capacity = caps[0]
 	}
@@ -65,7 +60,6 @@ func New[K comparable, V any](caps ...int) *cacheImpl[K, V] {
 		list:      linkedlist.NewList[*counterBlock[K, V]](),
 		elemByKey: make(map[K]*pointersToLists[K, V], capacity),
 		capacity:  capacity,
-		size:      0,
 	}
 }
 
@@ -97,11 +91,9 @@ func (c *cacheImpl[K, V]) Put(key K, value V) {
 		ptl = &pointersToLists[K, V]{}
 	}
 
-	// если нет нужного блока - создадим
 	if c.Size() == 0 || c.list.Back().Value().counter != 1 {
 		c.buildNewCacheBlock(1, c.list.Back().Next())
 	}
-
 	if ptl.localPos == nil {
 		newElem := linkedlist.NewElement[*cachePair[K, V]](&cachePair[K, V]{key: key, value: value})
 		ptl.localPos = newElem
@@ -111,12 +103,10 @@ func (c *cacheImpl[K, V]) Put(key K, value V) {
 		existing.key = key
 		existing.value = value
 	}
-
 	// блок с счётчиком 1 - последний
 	ptl.globalPos = c.list.Back()
-	// добавляем как самый новый из тех, в которые тыкнулись 1 раз
+	// добавляем как самый новый из тех, к которым обратились 1 раз
 	c.list.Back().Value().list.PushFront(ptl.localPos)
-	c.size++
 	c.elemByKey[key] = ptl
 }
 
@@ -125,9 +115,8 @@ func (c *cacheImpl[K, V]) All() iter.Seq2[K, V] {
 		// list.Back().Next() == list.root
 		for block := c.list.Front(); block != c.list.Back().Next(); block = block.Next() {
 			blockVal := block.Value()
-			for pair := blockVal.list.Front(); pair != blockVal.list.Back().Next(); pair = pair.Next() {
-				entryVal := pair.Value()
-				if !yield(entryVal.key, entryVal.value) {
+			for pair := range blockVal.list.All() {
+				if !yield(pair.key, pair.value) {
 					return
 				}
 			}
@@ -136,7 +125,7 @@ func (c *cacheImpl[K, V]) All() iter.Seq2[K, V] {
 }
 
 func (c *cacheImpl[K, V]) Size() int {
-	return c.size
+	return len(c.elemByKey)
 }
 
 func (c *cacheImpl[K, V]) Capacity() int {
@@ -153,43 +142,27 @@ func (c *cacheImpl[K, V]) GetKeyFrequency(key K) (int, error) {
 
 // Удаляем элемент, к которому меньше всего обращений, а из них тот,
 // кого добавили позже всех.
-// Вызывается только при вытеснении (c.Size() == c.Capacity())
+// Вызывается только при вытеснении (c.Size() == c.Capacity()),
+// поэтому возвращаем его память, чтобы переиспользовать
 func (c *cacheImpl[K, V]) removeLastElement() *pointersToLists[K, V] {
-	// При положительном капасити c.list.Back() и
-	// Back() для внутреннего листа отличны от list.root
 	lastElem := c.list.Back().Value().list.Back().Value()
 	// Можем переиспользовать эту память, передав её для создания нового элемента
 	oldMemory := c.elemByKey[lastElem.key]
 	delete(c.elemByKey, lastElem.key)
 	c.list.Back().Value().list.PopBack()
-	// c.list.Back().Value().list.Erase(c.list.Back().Value().list.Back())
-	// l := c.list.Back().Value().list
-	// l.Erase(l.Back())
-	c.size--
-
 	if c.list.Back().Value().list.Len() == 0 {
-		// Если после удаления блок стал пустым, то его тоже нужно удалить.
-		// Но вместо удаления давайте переподвяжем его, как правого от корня,
-		// в таком случае, когда понадобится блок мы сможем им воспользоваться
-		// и не аллоцировать новую память.
-		// Это будет корректно, ведь и у этого блока counter 0, и у root-а тоже 0,
-		// а значит при операциях с блоками большими, чем текущий max counter,
-		// вся логика сохранится
-		oldBlock := c.list.Back()
-		// c.list.Erase(c.list.Back())
-		c.list.PopBack()
-		oldBlockData := oldBlock.Value()
-		oldBlockData.counter = 0
-		c.list.PushFront(oldBlock)
+		c.savedOldMemoryBlock(c.list.Back())
 	}
 	return oldMemory
 }
 
+// Увеличиваем количество обращений к элементу - переносим в блок обращений,
+// на 1 больший текущего
 func (c *cacheImpl[K, V]) incrementCounter(ptl *pointersToLists[K, V], pair *cachePair[K, V]) {
 	ptl.globalPos.Value().list.Erase(ptl.localPos)
 
-	if ptl.globalPos.Prev().Value() == nil || ptl.globalPos.Prev().Value().counter != ptl.globalPos.Value().counter+1 {
-		c.buildNewCacheBlock(ptl.globalPos.Value().counter+1, ptl.globalPos)
+	if nextBlock, curBlock := ptl.globalPos.Prev().Value(), ptl.globalPos.Value(); nextBlock == nil || nextBlock.counter != curBlock.counter+1 {
+		c.buildNewCacheBlock(curBlock.counter+1, ptl.globalPos)
 	}
 
 	ptl.globalPos = ptl.globalPos.Prev()
@@ -197,19 +170,14 @@ func (c *cacheImpl[K, V]) incrementCounter(ptl *pointersToLists[K, V], pair *cac
 	ptl.globalPos.Value().list.PushFront(ptl.localPos)
 
 	if ptl.globalPos.Next().Value().list.Len() == 0 {
-		c.list.Erase(ptl.globalPos.Next())
+		c.savedOldMemoryBlock(ptl.globalPos.Next())
 	}
-
 	c.elemByKey[pair.key] = ptl
 }
 
 func (c *cacheImpl[K, V]) buildNewCacheBlock(cnt int, nextElement linkedlist.Element[*counterBlock[K, V]]) {
 	if c.Size() != 0 && c.list.Front().Value().counter == 0 {
-		oldMemory := c.list.Front()
-		c.list.PopFront()
-		oldMemoryVal := oldMemory.Value()
-		oldMemoryVal.counter = 1
-		c.list.Insert(oldMemory, nextElement)
+		c.resetOldMemoryBlock(cnt, nextElement)
 	} else {
 		newElem := linkedlist.NewElement[*counterBlock[K, V]](&counterBlock[K, V]{
 			counter: cnt,
@@ -217,4 +185,27 @@ func (c *cacheImpl[K, V]) buildNewCacheBlock(cnt int, nextElement linkedlist.Ele
 		})
 		c.list.Insert(newElem, nextElement)
 	}
+}
+
+// Если после удаления блок стал пустым, то его тоже нужно удалить.
+// Но вместо удаления давайте переподвяжем его, как правого от корня,
+// в таком случае, когда понадобится блок мы сможем им воспользоваться
+// и не аллоцировать новую память.
+// Это будет корректно, ведь и у этого блока counter 0, и у root-а тоже 0,
+// а значит при операциях с блоками большими, чем текущий max counter,
+// вся логика сохранится
+func (c *cacheImpl[K, V]) savedOldMemoryBlock(oldBlock linkedlist.Element[*counterBlock[K, V]]) {
+	c.list.Erase(oldBlock)
+	oldBlockData := oldBlock.Value()
+	oldBlockData.counter = 0
+	c.list.PushFront(oldBlock)
+}
+
+// Если есть сохранённый неиспользуемый блок, то берём его
+func (c *cacheImpl[K, V]) resetOldMemoryBlock(cnt int, nextElement linkedlist.Element[*counterBlock[K, V]]) {
+	oldMemory := c.list.Front()
+	c.list.PopFront()
+	oldMemoryVal := oldMemory.Value()
+	oldMemoryVal.counter = cnt
+	c.list.Insert(oldMemory, nextElement)
 }

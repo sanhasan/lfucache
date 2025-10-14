@@ -1,5 +1,7 @@
 package linkedlist
 
+import "iter"
+
 type Element[V any] interface {
 	Prev() Element[V]
 	Next() Element[V]
@@ -43,8 +45,10 @@ type List[V any] interface {
 	Len() int
 	Front() Element[V]
 	Back() Element[V]
-	Insert(tmpElement, nextElement Element[V])
-	PushFront(tmpElement Element[V])
+	All() iter.Seq[V]
+	Insert(curElement, nextElement Element[V])
+	PushFront(curElement Element[V])
+	PushBack(curElement Element[V])
 	Erase(delElement Element[V])
 	PopFront()
 	PopBack()
@@ -74,16 +78,28 @@ func (l *linkList[V]) Back() Element[V] {
 	return l.root.prev
 }
 
-func (l *linkList[V]) Insert(tmpElement, nextElement Element[V]) {
-	changeNeighbors(nextElement.(*element[V]).prev, tmpElement.(*element[V]))
-	changeNeighbors(tmpElement.(*element[V]), nextElement.(*element[V]))
-	if _, ok := any(l.root.Value()).(interface{ Len() int }); !ok {
-		l.size++
+func (l *linkList[V]) All() iter.Seq[V] {
+	return func(yield func(V) bool) {
+		for elem := l.Front(); elem != l.Back().Next(); elem = elem.Next() {
+			if !yield(elem.Value()) {
+				return
+			}
+		}
 	}
 }
 
-func (l *linkList[V]) PushFront(tmpElement Element[V]) {
-	l.Insert(tmpElement, l.Front())
+func (l *linkList[V]) Insert(curElement, nextElement Element[V]) {
+	changeNeighbors(nextElement.(*element[V]).prev, curElement.(*element[V]))
+	changeNeighbors(curElement.(*element[V]), nextElement.(*element[V]))
+	l.size++
+}
+
+func (l *linkList[V]) PushFront(curElement Element[V]) {
+	l.Insert(curElement, l.Front())
+}
+
+func (l *linkList[V]) PushBack(curElement Element[V]) {
+	l.Insert(curElement, l.Back().Next())
 }
 
 func (l *linkList[V]) Erase(delElement Element[V]) {
@@ -92,9 +108,7 @@ func (l *linkList[V]) Erase(delElement Element[V]) {
 
 	e.prev = nil
 	e.next = nil
-	if _, ok := any(l.root.Value()).(interface{ Len() int }); !ok {
-		l.size--
-	}
+	l.size--
 }
 
 func (l *linkList[V]) PopFront() {
