@@ -22,9 +22,17 @@ func (e *Element[V]) Next() *Element[V] {
 	return e.next
 }
 
+func (e *Element[V]) setPrev(pr *Element[V]) {
+	e.prev = pr
+}
+
+func (e *Element[V]) setNext(nx *Element[V]) {
+	e.next = nx
+}
+
 func changeNeighbors[V any](left, right *Element[V]) {
-	left.next = right
-	right.prev = left
+	left.setNext(right)
+	right.setPrev(left)
 }
 
 type List[V any] interface {
@@ -47,8 +55,8 @@ type linkList[V any] struct {
 
 func NewList[V any]() List[V] {
 	l := new(linkList[V])
-	l.root.prev = &l.root
-	l.root.next = &l.root
+	l.root.setPrev(&l.root)
+	l.root.setNext(&l.root)
 	return l
 }
 
