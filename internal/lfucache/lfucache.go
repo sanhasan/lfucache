@@ -51,8 +51,8 @@ type cachePair[K comparable, V any] struct {
 func New[K comparable, V any](caps ...int) *cacheImpl[K, V] {
 	capacity := DefaultCapacity
 	if len(caps) > 0 {
-		if caps[0] < 0 {
-			panic("capacity must be non-negative")
+		if caps[0] <= 0 {
+			panic("capacity must be positive")
 		}
 		capacity = caps[0]
 	}
